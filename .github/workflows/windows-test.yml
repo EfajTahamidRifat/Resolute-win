@@ -31,7 +31,6 @@ jobs:
         shell: pwsh
     env:
       DEPOT_TOOLS_WIN_TOOLCHAIN: "0"   # use the Visual Studio already on the machine
-      DEPOT_TOOLS_UPDATE: "0"
       V: ${{ inputs.version }}
     steps:
       - name: Machine and disk
@@ -60,6 +59,8 @@ jobs:
         run: |
           git clone -q --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$env:ROOT\depot_tools"
           "$env:ROOT\depot_tools" >> $env:GITHUB_PATH
+          # First run sets up depot_tools' own Python (needed by gn and ninja).
+          & "$env:ROOT\depot_tools\gclient.bat" --version
 
       - name: Download Chromium
         run: |
