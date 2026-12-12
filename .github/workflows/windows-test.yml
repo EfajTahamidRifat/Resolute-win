@@ -103,6 +103,10 @@ jobs:
           use_siso = false
           disable_fieldtrial_testing_config = true
           "@ | Set-Content -Encoding ascii out\win\args.gn
+          # Chromium 159 asks for Windows SDK 10.0.28000; use the runner's 10.0.26100.
+          $sdk = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Include" | Where-Object Name -like '10.*' | Sort-Object Name | Select-Object -Last 1).Name
+          (Get-Content build\vs_toolchain.py) -replace "SDK_VERSION = '10\.0\.\d+\.0'", "SDK_VERSION = '$sdk'" | Set-Content build\vs_toolchain.py
+          Select-String -Path build\vs_toolchain.py -Pattern "^SDK_VERSION"
           gn gen out\win
           if ($LASTEXITCODE) { throw "gn gen failed" }
           $left = [int]$env:DEADLINE - [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()

@@ -1,0 +1,173 @@
+name: Windows build stage
+description: >
+  One stage of the chained Resolute for Windows build. Gets Resolute's private
+  files, downloads Chromium, restores the previous stage's build output if
+  resuming, builds until shortly before the job time limit, then either uploads
+  the installer or saves progress (locked with STATE_KEY) for the next stage.
+
+inputs:
+  source_token: {description: "secrets.SOURCE_TOKEN (reads the private source)", required: true}
+  source_sha: {description: "Private source commit to build", required: true}
+  state_key: {description: "secrets.STATE_KEY (locks saved progress)", required: true}
+  resume: {description: "'true' to continue from saved progress", required: true}
+  resume_run_id: {description: "Run to take saved progress from (empty = this run)", default: ""}
+  version: {description: "Chromium version instead of chromium/VERSION (empty = the file)", default: ""}
+
+outputs:
+  done:
+    description: "'true' finished, 'false' stopped at the deadline, 'failed' build error"
+    value: ${{ steps.build.outputs.done }}
+
+runs:
+  using: composite
+  steps:
+    - name: Deadline, work drive and tools
+      shell: pwsh
+      run: |
+        # Stop building ~65 min before the 355-min job limit, leaving time to save.
+        "RES_DEADLINE=$([DateTimeOffset]::UtcNow.AddMinutes(290).ToUnixTimeSeconds())" >> $env:GITHUB_ENV
+        # D: has ~220 GB free on windows-2025 (C: only ~27 GB).
+        New-Item -ItemType Directory -Force D:\r | Out-Null
+        "ROOT=D:\r" >> $env:GITHUB_ENV
+        git config --global core.longpaths true
+        git config --global core.autocrlf false
+        git config --global core.filemode false
+        python -m pip install --quiet pillow
+        if (-not (Get-Command zstd -ErrorAction SilentlyContinue)) { choco install zstandard -y --no-progress | Out-Null }
+        zstd --version
+
+    # Resolute's own files live in a private repo; only windows/ and the parts of
+    # chromium/ the Windows build reads are copied in. Nothing from it is printed.
+    - name: Get Resolute source (private)
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.source_token }}
+        SHA: ${{ inputs.source_sha }}
+        V: ${{ inputs.version }}
+      run: |
+        [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "bad source commit"; exit 1; }
+        d="$RUNNER_TEMP/source"
+        git init -q "$d"
+        git -C "$d" -c http.https://github.com/.extraheader= fetch -q --depth 1 \
+          "https://x-access-token:${TOKEN}@github.com/EfajTahamidRifat/resolute-browser.git" "$SHA"
+        git -C "$d" checkout -q FETCH_HEAD
+        r=/d/r/res; rm -rf "$r"; mkdir -p "$r/chromium"
+        cp -a "$d/windows" "$r/windows"
+        cp -a "$d/chromium/VERSION" "$d/chromium/branding" "$r/chromium/"
+        [ -d "$d/chromium/resolute_home" ] && cp -a "$d/chromium/resolute_home" "$r/chromium/"
+        rm -rf "$d"
+        if [ -n "$V" ]; then
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version"; exit 1; }
+          echo "$V" > "$r/chromium/VERSION"
+        fi
+        echo "Resolute source ${SHA:0:12}, Chromium $(cat "$r/chromium/VERSION")"
+
+    - name: Install depot_tools
+      shell: pwsh
+      env:
+        DEPOT_TOOLS_WIN_TOOLCHAIN: "0"
+      run: |
+        git clone -q --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$env:ROOT\depot_tools"
+        "$env:ROOT\depot_tools" >> $env:GITHUB_PATH
+        & "$env:ROOT\depot_tools\gclient.bat" --version
+
+    - name: Download Chromium
+      shell: pwsh
+      env:
+        DEPOT_TOOLS_WIN_TOOLCHAIN: "0"
+      run: |
+        $v = (Get-Content "$env:ROOT\res\chromium\VERSION").Trim()
+        Set-Location $env:ROOT
+        @"
+        solutions = [{
+          "name": "src",
+          "url": "https://chromium.googlesource.com/chromium/src.git",
+          "managed": False,
+          "custom_vars": {"checkout_configuration": "small"},
+        }]
+        target_os = ["win"]
+        "@ | Set-Content -Encoding ascii .gclient
+        foreach ($i in 1..3) {
+          gclient sync --revision "src@refs/tags/$v" --no-history --nohooks --force -D --jobs 8
+          if (-not $LASTEXITCODE) { break }
+          if ($i -eq 3) { throw "sync failed" }
+          Start-Sleep 60
+        }
+        gclient runhooks
+        if ($LASTEXITCODE) { throw "runhooks failed" }
+
+    - name: Download previous stage output
+      if: inputs.resume == 'true'
+      uses: actions/download-artifact@v8
+      with:
+        name: chromium-win-state
+        path: D:\r\state
+        run-id: ${{ inputs.resume_run_id || github.run_id }}
+        github-token: ${{ github.token }}
+
+    - name: Restore previous stage output
+      if: inputs.resume == 'true'
+      shell: bash
+      env:
+        STATE_KEY: ${{ inputs.state_key }}
+      run: |
+        mkdir -p /d/r/src/out
+        openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:STATE_KEY -in /d/r/state/state.tar.zst.enc \
+          | zstd -d -T0 | tar -C /d/r/src/out -xf -
+        rm -rf /d/r/state
+        df -h /d
+
+    - name: Build
+      id: build
+      shell: pwsh
+      env:
+        DEPOT_TOOLS_WIN_TOOLCHAIN: "0"
+        RES_RESUMED: ${{ inputs.resume == 'true' && '1' || '0' }}
+      run: |
+        python "$env:ROOT\res\windows\build.py" "$env:ROOT\src" "$env:ROOT\res" "$env:ROOT\packages"
+        $rc = $LASTEXITCODE
+        switch ($rc) {
+          0 { "done=true" >> $env:GITHUB_OUTPUT }
+          124 { "done=false" >> $env:GITHUB_OUTPUT }
+          default { "done=failed" >> $env:GITHUB_OUTPUT; "::error::Build failed (exit $rc); progress saved" }
+        }
+        Get-PSDrive C, D | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}
+        exit 0
+
+    - name: Upload installer
+      if: steps.build.outputs.done == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: resolute-win-x64
+        path: D:\r\packages\*.exe
+        compression-level: 0
+        retention-days: 30
+
+    # This repo is public and anyone signed in to GitHub can download its
+    # artifacts, so the progress (built Resolute code) is locked with STATE_KEY.
+    - name: Save progress for next stage
+      if: always() && steps.build.outputs.done != ''
+      shell: bash
+      env:
+        STATE_KEY: ${{ inputs.state_key }}
+      run: |
+        [ ${#STATE_KEY} -ge 20 ] || { echo "::error::STATE_KEY secret missing"; exit 1; }
+        mkdir -p /d/r/state
+        tar -C /d/r/src/out -cf - win | zstd -3 -T0 \
+          | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:STATE_KEY -out /d/r/state/state.tar.zst.enc
+        ls -lh /d/r/state
+
+    - name: Upload progress
+      if: always() && steps.build.outputs.done != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: chromium-win-state
+        path: D:\r\state\state.tar.zst.enc
+        compression-level: 0
+        retention-days: ${{ steps.build.outputs.done == 'true' && 14 || 2 }}
+        overwrite: true
+
+    - name: Fail the stage if the build failed
+      if: steps.build.outputs.done == 'failed'
+      shell: bash
+      run: exit 1
