@@ -1,0 +1,201 @@
+# Builds Resolute for Windows (x64) on free GitHub Windows machines. A full build
+# takes longer than one job may run (6 h), so it runs as up to 8 chained stages;
+# each saves its progress (locked with STATE_KEY) for the next.
+#
+# Resolute's code is in the private repo EfajTahamidRifat/resolute-browser
+# (windows/ and parts of chromium/). Start it from the Actions tab.
+name: Build Resolute for Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: "Private source commit to build (empty = newest)"
+        default: ""
+      resume_run_id:
+        description: "Continue from the saved progress of this earlier run ID (empty = start fresh)"
+        default: ""
+      version:
+        description: "Chromium version instead of chromium/VERSION (optional)"
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: chromium-win
+  cancel-in-progress: true
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+    steps:
+      - id: pick
+        env:
+          IN: ${{ inputs.source_sha }}
+          TOKEN: ${{ secrets.SOURCE_TOKEN }}
+        run: |
+          sha="$IN"
+          if [ -z "$sha" ]; then
+            sha=$(git -c http.https://github.com/.extraheader= ls-remote \
+              "https://x-access-token:${TOKEN}@github.com/EfajTahamidRifat/resolute-browser.git" refs/heads/main | cut -f1)
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::No valid source commit"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Source commit: ${sha:0:12}" >> "$GITHUB_STEP_SUMMARY"
+
+  stage1:
+    needs: source
+    runs-on: windows-2025
+    timeout-minutes: 355
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/win-stage
+        with:
+          source_token: ${{ secrets.SOURCE_TOKEN }}
+          source_sha: ${{ needs.source.outputs.sha }}
+          state_key: ${{ secrets.STATE_KEY }}
+          version: ${{ inputs.version }}
+          resume: ${{ inputs.resume_run_id != '' && 'true' || 'false' }}
+          resume_run_id: ${{ inputs.resume_run_id }}
+
+  stage2:
+    needs: [source, stage1]
+    if: ${{ !cancelled() && needs.stage1.outputs.done == 'false' }}
+    runs-on: windows-2025
+    timeout-minutes: 355
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/win-stage
+        with:
+          source_token: ${{ secrets.SOURCE_TOKEN }}
+          source_sha: ${{ needs.source.outputs.sha }}
+          state_key: ${{ secrets.STATE_KEY }}
+          version: ${{ inputs.version }}
+          resume: "true"
+
+  stage3:
+    needs: [source, stage2]
+    if: ${{ !cancelled() && needs.stage2.outputs.done == 'false' }}
+    runs-on: windows-2025
+    timeout-minutes: 355
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/win-stage
+        with:
+          source_token: ${{ secrets.SOURCE_TOKEN }}
+          source_sha: ${{ needs.source.outputs.sha }}
+          state_key: ${{ secrets.STATE_KEY }}
+          version: ${{ inputs.version }}
+          resume: "true"
+
+  stage4:
+    needs: [source, stage3]
+    if: ${{ !cancelled() && needs.stage3.outputs.done == 'false' }}
+    runs-on: windows-2025
+    timeout-minutes: 355
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/win-stage
+        with:
+          source_token: ${{ secrets.SOURCE_TOKEN }}
+          source_sha: ${{ needs.source.outputs.sha }}
+          state_key: ${{ secrets.STATE_KEY }}
+          version: ${{ inputs.version }}
+          resume: "true"
+
+  stage5:
+    needs: [source, stage4]
+    if: ${{ !cancelled() && needs.stage4.outputs.done == 'false' }}
+    runs-on: windows-2025
+    timeout-minutes: 355
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/win-stage
+        with:
+          source_token: ${{ secrets.SOURCE_TOKEN }}
+          source_sha: ${{ needs.source.outputs.sha }}
+          state_key: ${{ secrets.STATE_KEY }}
+          version: ${{ inputs.version }}
+          resume: "true"
+
+  stage6:
+    needs: [source, stage5]
+    if: ${{ !cancelled() && needs.stage5.outputs.done == 'false' }}
+    runs-on: windows-2025
+    timeout-minutes: 355
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/win-stage
+        with:
+          source_token: ${{ secrets.SOURCE_TOKEN }}
+          source_sha: ${{ needs.source.outputs.sha }}
+          state_key: ${{ secrets.STATE_KEY }}
+          version: ${{ inputs.version }}
+          resume: "true"
+
+  stage7:
+    needs: [source, stage6]
+    if: ${{ !cancelled() && needs.stage6.outputs.done == 'false' }}
+    runs-on: windows-2025
+    timeout-minutes: 355
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/win-stage
+        with:
+          source_token: ${{ secrets.SOURCE_TOKEN }}
+          source_sha: ${{ needs.source.outputs.sha }}
+          state_key: ${{ secrets.STATE_KEY }}
+          version: ${{ inputs.version }}
+          resume: "true"
+
+  stage8:
+    needs: [source, stage7]
+    if: ${{ !cancelled() && needs.stage7.outputs.done == 'false' }}
+    runs-on: windows-2025
+    timeout-minutes: 355
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/win-stage
+        with:
+          source_token: ${{ secrets.SOURCE_TOKEN }}
+          source_sha: ${{ needs.source.outputs.sha }}
+          state_key: ${{ secrets.STATE_KEY }}
+          version: ${{ inputs.version }}
+          resume: "true"
+
+  not-finished:
+    needs: stage8
+    if: ${{ !cancelled() && needs.stage8.outputs.done == 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::Not finished after 8 stages. Run this workflow again with resume_run_id=${{ github.run_id }} to continue."
+          exit 1
