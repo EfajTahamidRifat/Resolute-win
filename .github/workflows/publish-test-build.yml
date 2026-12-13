@@ -1,0 +1,52 @@
+# Publishes a Windows build's installer as a TEST download (pre-release) on this
+# repo's Releases page. The installer is not code-signed yet, so Windows shows an
+# "unknown publisher" warning; the Microsoft Store version will be signed.
+name: Publish Windows test build
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: "Build run ID that has the resolute-win-x64 artifact"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: resolute-win-x64
+          path: inst
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.build_run_id }}
+        run: |
+          f=$(ls inst/*.exe | head -1)
+          name=$(basename "$f")
+          v=$(echo "$name" | sed -E 's/^Resolute-([0-9.]+)-win.*/\1/')
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad name $name"; exit 1; }
+          sha=$(sha256sum "$f" | cut -d' ' -f1)
+          tag="win-v$v-test.$RUN"
+          cat > notes.md <<NOTES
+          **Resolute for Windows: test build** (Chromium $v, 64-bit)
+
+          This is an early test version for trying Resolute on a PC. It is not code-signed yet,
+          so Windows may show "Windows protected your PC": click **More info → Run anyway**.
+          The Microsoft Store version will be signed.
+
+          - Installs for your user only (no admin needed), in its own "Resolute" folder.
+          - Coming next: Resolute's dark red look, Resolute Home, scam protection.
+
+          SHA-256: \`$sha\`
+          NOTES
+          sed -i 's/^          //' notes.md
+          gh release create "$tag" "$f" -R "$GITHUB_REPOSITORY" --title "Resolute for Windows $v (test build)" \
+            --notes-file notes.md --prerelease
+          echo "Published $tag: $name ($sha)" >> "$GITHUB_STEP_SUMMARY"
