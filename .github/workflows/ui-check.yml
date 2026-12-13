@@ -52,31 +52,32 @@ jobs:
             "shot: $name ($($b.Width)x$($b.Height))"
           }
           $profile = "$env:RUNNER_TEMP\resolute-profile"
+          $ws = New-Object -ComObject WScript.Shell
+          function Focus { foreach ($i in 1..10) { if ($ws.AppActivate("Resolute")) { return $true }; Start-Sleep 1 }; return $false }
+          function Go($url) { Focus | Out-Null; $ws.SendKeys("^l"); Start-Sleep 1; $ws.SendKeys($url); $ws.SendKeys("{ENTER}"); Start-Sleep 7 }
+          # One browser session, like a person: first start, then type addresses.
+          $p = Start-Process $env:EXE -ArgumentList @("--user-data-dir=$profile", "--start-maximized", "--no-default-browser-check") -PassThru
+          Start-Sleep 12
+          Shot "1-first-start"
+          "focused: $(Focus)"
+          $ws.SendKeys("^t"); Start-Sleep 6
+          Shot "2-new-tab"
+          $ws.SendKeys("%f"); Start-Sleep 2
+          Shot "2b-menu"
+          $ws.SendKeys("{ESC}"); Start-Sleep 1
           $pages = [ordered]@{
-            "1-first-start" = ""
-            "2-new-tab"     = "chrome://newtab"
-            "3-settings"    = "chrome://settings"
-            "4-about"       = "chrome://settings/help"
-            "5-extensions"  = "chrome://extensions"
-            "6-web-store"   = "https://chromewebstore.google.com/"
-            "7-website"     = "https://efajtahamidrifat.github.io/Resolute-public/"
+            "3-settings"   = "chrome://settings"
+            "4-about"      = "chrome://settings/help"
+            "4b-appearance" = "chrome://settings/appearance"
+            "5-extensions" = "chrome://extensions"
+            "6-web-store"  = "https://chromewebstore.google.com/detail/metamask/nkbihfbeogaeaoehlefnkodbefgpgknn"
+            "7-website"    = "https://efajtahamidrifat.github.io/Resolute-public/"
+            "8-scam-test"  = "http://scam-test.resolute.invalid/"
           }
-          foreach ($k in $pages.Keys) {
-            $args = @("--user-data-dir=$profile", "--start-maximized", "--no-default-browser-check")
-            if ($pages[$k]) { $args += $pages[$k] }
-            $p = Start-Process $env:EXE -ArgumentList $args -PassThru
-            Start-Sleep 9
-            Shot $k
-            if ($k -eq "2-new-tab") {
-              $ws = New-Object -ComObject WScript.Shell
-              $ws.AppActivate($p.Id) | Out-Null; Start-Sleep 1
-              $ws.SendKeys("%f"); Start-Sleep 2
-              Shot "2b-menu"
-              $ws.SendKeys("{ESC}")
-            }
-            Get-Process chrome -ErrorAction SilentlyContinue | Where-Object Path -eq $env:EXE | Stop-Process -Force
-            Start-Sleep 2
-          }
+          foreach ($k in $pages.Keys) { Go $pages[$k]; Shot $k }
+          # Close normally so the next start has no "didn't shut down correctly".
+          Get-Process chrome -ErrorAction SilentlyContinue | Where-Object Path -eq $env:EXE | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+          Start-Sleep 5
           Get-ChildItem shots | Select-Object Name, Length
 
       - name: Push screenshots to branch ui-shots
