@@ -1,0 +1,93 @@
+# Installs a Windows build on a clean GitHub machine, opens Resolute like a person
+# would (real window, not headless) and takes full-screen screenshots of the main
+# screens. The screenshots are pushed to branch "ui-shots" of this repo so they can
+# be looked at without downloading artifacts.
+name: Windows UI check
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: "Build run ID that has the resolute-win-x64 artifact"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  shots:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: resolute-win-x64
+          path: inst
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Install
+        run: |
+          $setup = Get-ChildItem inst\*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "--do-not-launch-chrome" -Wait
+          $exe = "$env:LOCALAPPDATA\Resolute\Application\chrome.exe"
+          if (-not (Test-Path $exe)) { throw "not installed" }
+          "EXE=$exe" >> $env:GITHUB_ENV
+
+      - name: Screenshots
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          New-Item -ItemType Directory -Force shots | Out-Null
+          function Shot($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$PWD\shots\$name.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose(); $bmp.Dispose()
+            "shot: $name ($($b.Width)x$($b.Height))"
+          }
+          $profile = "$env:RUNNER_TEMP\resolute-profile"
+          $pages = [ordered]@{
+            "1-first-start" = ""
+            "2-new-tab"     = "chrome://newtab"
+            "3-settings"    = "chrome://settings"
+            "4-about"       = "chrome://settings/help"
+            "5-extensions"  = "chrome://extensions"
+            "6-web-store"   = "https://chromewebstore.google.com/"
+            "7-website"     = "https://efajtahamidrifat.github.io/Resolute-public/"
+          }
+          foreach ($k in $pages.Keys) {
+            $args = @("--user-data-dir=$profile", "--start-maximized", "--no-default-browser-check")
+            if ($pages[$k]) { $args += $pages[$k] }
+            $p = Start-Process $env:EXE -ArgumentList $args -PassThru
+            Start-Sleep 9
+            Shot $k
+            if ($k -eq "2-new-tab") {
+              $ws = New-Object -ComObject WScript.Shell
+              $ws.AppActivate($p.Id) | Out-Null; Start-Sleep 1
+              $ws.SendKeys("%f"); Start-Sleep 2
+              Shot "2b-menu"
+              $ws.SendKeys("{ESC}")
+            }
+            Get-Process chrome -ErrorAction SilentlyContinue | Where-Object Path -eq $env:EXE | Stop-Process -Force
+            Start-Sleep 2
+          }
+          Get-ChildItem shots | Select-Object Name, Length
+
+      - name: Push screenshots to branch ui-shots
+        env:
+          RUN: ${{ inputs.build_run_id }}
+        run: |
+          cd shots
+          git init -q
+          git config user.name "Efaj Tahamid"
+          git config user.email "163625968+EfajTahamidRifat@users.noreply.github.com"
+          "Windows UI screenshots of build run $env:RUN (made $(Get-Date -Format u))." | Set-Content README.md
+          git add -A
+          git commit -qm "UI screenshots of build $env:RUN"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/$env:GITHUB_REPOSITORY.git" HEAD:ui-shots
