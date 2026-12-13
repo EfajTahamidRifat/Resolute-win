@@ -70,8 +70,11 @@ runs:
         git -C "$d" checkout -q FETCH_HEAD
         r=/d/r/res; rm -rf "$r"; mkdir -p "$r/chromium"
         cp -a "$d/windows" "$r/windows"
-        cp -a "$d/chromium/VERSION" "$d/chromium/branding" "$r/chromium/"
-        [ -d "$d/chromium/resolute_home" ] && cp -a "$d/chromium/resolute_home" "$r/chromium/"
+        cp -a "$d/chromium/VERSION" "$d/chromium/branding" "$d/chromium/resolute_home" \
+              "$d/chromium/patches" "$d/chromium/scripts" "$r/chromium/"
+        # Resolute Picks and their icons (public config, also read live by Resolute Home).
+        git clone -q --depth 1 https://github.com/EfajTahamidRifat/Resolute-public.git "$RUNNER_TEMP/pub"
+        cp -a "$RUNNER_TEMP/pub/config" "$r/config"; rm -rf "$RUNNER_TEMP/pub"
         rm -rf "$d"
         if [ -n "$V" ]; then
           [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version"; exit 1; }
