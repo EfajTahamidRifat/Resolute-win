@@ -1,0 +1,75 @@
+# Smoke test of a Resolute for Windows installer from a build run: installs it on a
+# clean GitHub Windows machine, checks the install folder and file details, opens a
+# few pages headless and reports any "Chrome" left in what people would see.
+# Screenshots are uploaded as an artifact.
+name: Test Windows installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: "Build run ID that has the resolute-win-x64 artifact"
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: resolute-win-x64
+          path: inst
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Install
+        run: |
+          $setup = Get-ChildItem inst\*.exe | Select-Object -First 1
+          "Installer: $($setup.Name) ($([math]::Round($setup.Length/1MB)) MB)"
+          $p = Start-Process $setup.FullName -ArgumentList "--do-not-launch-chrome" -PassThru -Wait
+          "Installer exit code: $($p.ExitCode)"
+          $exe = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Recurse -Filter chrome.exe -ErrorAction SilentlyContinue |
+            Where-Object FullName -match 'Resolute' | Select-Object -First 1
+          if (-not $exe) {
+            "Installed files:"; Get-ChildItem "$env:LOCALAPPDATA" -Directory | Select-Object -ExpandProperty Name
+            throw "Resolute's chrome.exe not found after install"
+          }
+          "Installed at: $($exe.FullName)"
+          $v = $exe.VersionInfo
+          "Product: $($v.ProductName) | Company: $($v.CompanyName) | Version: $($v.ProductVersion) | Description: $($v.FileDescription)"
+          "Copyright: $($v.LegalCopyright)"
+          "EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter *.lnk | Select-Object -ExpandProperty Name
+          Get-ChildItem "$env:USERPROFILE\Desktop","$env:PUBLIC\Desktop" -Filter *.lnk -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
+
+      - name: Open pages and look for "Chrome"
+        run: |
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $pages = @{ about = "chrome://settings/help"; settings = "chrome://settings"; newtab = "chrome://newtab"; extensions = "chrome://extensions"; version = "chrome://version" }
+          $left = 0
+          foreach ($k in $pages.Keys) {
+            $u = $pages[$k]
+            & $env:EXE --headless=new --no-first-run --disable-gpu --window-size=1280,900 "--user-data-dir=$env:RUNNER_TEMP\p-$k" "--screenshot=$PWD\shots\$k.png" $u 2>$null | Out-Null
+            $dom = & $env:EXE --headless=new --no-first-run --disable-gpu "--user-data-dir=$env:RUNNER_TEMP\d-$k" --virtual-time-budget=4000 --dump-dom $u 2>$null | Out-String
+            $text = ($dom -replace '<[^>]+>', ' ') -replace 'chrome://\S+', '' -replace 'Chrome Web Store', ''
+            $hits = [regex]::Matches($text, '\b(Google )?Chrom(e|ium)\b') | ForEach-Object Value | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }
+            $res = [regex]::Matches($text, '\bResolute\b').Count
+            "{0,-11} Resolute x{1}  {2}" -f $k, $res, ($(if ($hits) { "LEFT: " + ($hits -join ', ') } else { "no Chrome/Chromium" }))
+            if ($hits) { $left++ }
+          }
+          "Pages with Chrome/Chromium left (outside chrome:// addresses and Chrome Web Store): $left"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: installer-test-screenshots
+          path: shots
+          retention-days: 14
