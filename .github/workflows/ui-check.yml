@@ -54,7 +54,7 @@ jobs:
           $profile = "$env:RUNNER_TEMP\resolute-profile"
           $ws = New-Object -ComObject WScript.Shell
           function Focus { foreach ($i in 1..10) { if ($ws.AppActivate("Resolute")) { return $true }; Start-Sleep 1 }; return $false }
-          function Go($url) { Focus | Out-Null; $ws.SendKeys("^l"); Start-Sleep 1; $ws.SendKeys($url); $ws.SendKeys("{ENTER}"); Start-Sleep 7 }
+          function Go($url) { Focus | Out-Null; $ws.SendKeys("{ESC}"); $ws.SendKeys("%d"); Start-Sleep 1; $ws.SendKeys("^a"); $ws.SendKeys($url); $ws.SendKeys("{ENTER}"); Start-Sleep 7 }
           # One browser session, like a person: first start, then type addresses.
           $p = Start-Process $env:EXE -ArgumentList @("--user-data-dir=$profile", "--start-maximized", "--no-default-browser-check") -PassThru
           Start-Sleep 12
