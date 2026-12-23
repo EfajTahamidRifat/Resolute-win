@@ -72,9 +72,13 @@ jobs:
             "5-extensions" = "chrome://extensions"
             "6-web-store"  = "https://chromewebstore.google.com/detail/metamask/nkbihfbeogaeaoehlefnkodbefgpgknn"
             "7-website"    = "https://efajtahamidrifat.github.io/Resolute-public/"
-            "8-scam-test"  = "http://scam-test.resolute.invalid/"
           }
           foreach ($k in $pages.Keys) { Go $pages[$k]; Shot $k }
+          # Shield test site: typed, the address bar treats .invalid as a search, so hand
+          # the address to the running browser the way a clicked link does.
+          Start-Process $env:EXE -ArgumentList @("--user-data-dir=$profile", "http://scam-test.resolute.invalid/")
+          Start-Sleep 8
+          Shot "8-scam-test"
           # Close normally so the next start has no "didn't shut down correctly".
           Get-Process chrome -ErrorAction SilentlyContinue | Where-Object Path -eq $env:EXE | ForEach-Object { $_.CloseMainWindow() | Out-Null }
           Start-Sleep 5
